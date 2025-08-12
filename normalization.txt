@@ -1,0 +1,218 @@
+###Std_RFO Normalization Pipeline
+
+import pandas as pd
+import re
+import difflib
+from typing import Dict, List, Tuple, Union, Optional
+from dataclasses import dataclass
+from enum import Enum
+
+class Priority(Enum):
+    """Enumeration for RFO priority levels."""
+    CRITICAL_IMPACT = "Critical Impact"
+    MODERATE_IMPACT = "Moderate Impact"
+    MINOR_IMPACT = "Minor Impact"
+    CONTEXTUAL_FACTOR = "Contextual Factor"
+
+@dataclass
+class RFOEntry:
+    """Data class representing an RFO entry."""
+    code: str
+    root_caused: str
+    priority: Priority
+    normalized_root_caused: str
+
+class RFODetector:
+    """Class for detecting and standardizing RFO expressions."""
+    
+    # Raw data string containing RFO codes and descriptions
+    _DATA_STRING = """..."""  # (Your full data string here)
+    
+    def __init__(self):
+        self.rfo_entries: List[RFOEntry] = self._parse_rfo_data()
+        
+    @staticmethod
+    def _normalize_text(text: str) -> str:
+        """Normalize text for comparison."""
+        if not text:
+            return ""
+        text = text.lower()
+        text = re.sub(r'\s*\([^)]*\)\s*', '', text)
+        text = re.sub(r'[^a-z0-9\s]', '', text)
+        text = re.sub(r'\s+', ' ', text).strip()
+        return text
+
+    def _parse_rfo_data(self) -> List[RFOEntry]:
+        """Parse the RFO data into structured entries."""
+        lines = self._DATA_STRING.strip().split('\n')
+        if not lines:
+            return []
+            
+        rfo_entries = []
+        for line in lines[1:]:
+            if not line.strip():
+                continue
+                
+            parts = line.split('\t') if '\t' in line else re.split(r'\s{2,}', line.strip())
+            if len(parts) >= 3:
+                code = parts[0].strip()
+                root_caused = parts[1].strip()
+                priority_str = parts[2].strip()
+                
+                try:
+                    priority = Priority(priority_str)
+                except ValueError:
+                    priority = Priority.MODERATE_IMPACT
+                
+                normalized_root_caused = self._normalize_text(root_caused)
+                rfo_entries.append(RFOEntry(code, root_caused, priority, normalized_root_caused))
+        
+        return rfo_entries
+
+    def detect_rfo_expression(self, expression_word: str, fuzzy_threshold: float = 0.8) -> Union[Tuple[str, str], str]:
+        """Detect RFO using exact, fuzzy, and substring matching."""
+        if not expression_word or not expression_word.strip():
+            return "Empty expression provided"
+            
+        normalized_expression = self._normalize_text(expression_word)
+        
+        # Matching strategies in order of priority
+        for strategy in [self._find_exact_match, 
+                        lambda x: self._find_fuzzy_match(x, fuzzy_threshold),
+                        self._find_substring_match]:
+            match = strategy(normalized_expression)
+            if match:
+                return match
+        
+        return "expression need to be upgrade"
+
+    def _find_exact_match(self, normalized_expression: str) -> Optional[Tuple[str, str]]:
+        for rfo in self.rfo_entries:
+            if normalized_expression == rfo.normalized_root_caused:
+                return (rfo.code, rfo.root_caused)
+        return None
+
+    def _find_fuzzy_match(self, normalized_expression: str, threshold: float) -> Optional[Tuple[str, str]]:
+        best_match, highest_similarity = None, 0.0
+        for rfo in self.rfo_entries:
+            similarity = difflib.SequenceMatcher(
+                None, normalized_expression, rfo.normalized_root_caused
+            ).ratio()
+            if similarity >= threshold and similarity > highest_similarity:
+                highest_similarity, best_match = similarity, (rfo.code, rfo.root_caused)
+        return best_match
+
+    def _find_substring_match(self, normalized_expression: str) -> Optional[Tuple[str, str]]:
+        for rfo in self.rfo_entries:
+            if (normalized_expression in rfo.normalized_root_caused or 
+                rfo.normalized_root_caused in normalized_expression):
+                return (rfo.code, rfo.root_caused)
+        return None
+
+def update_std_rfo(df: pd.DataFrame) -> pd.DataFrame:
+    """First normalization step - pattern matching for common RFO patterns."""
+    df = df.copy()
+    
+    def map_rfo(value):
+        val = str(value).strip()
+        
+        # Ordered pattern matching
+        patterns = [
+            (r'^ATS', 'ATS Related Error'),
+            (r'^DG, con', 'DG, Controller Fault'),
+            (r'^DG.*REStri', 'DG, Night Time Restriction'),
+            (r'^dg.*abn', 'DG, Abnormal'),
+            (r'^DG.*CONTROL', 'DG, Controller Fault'),
+            (r'^FLOOD', 'FLOOD ALARM'),
+            (r'air lock', 'DG, Air Lock'),
+            (r'gove', 'DG, Governor'),
+            (r'high tem', 'DG, high temp'),
+            (r'^DG, powe.*cabl', 'DG, power cables'),
+            (r'start.*bat', 'DG, Stater Battery'),
+            (r'^fiber cable was', 'Fiber Cut Access'),
+            (r'fiber.*access.*ydb', 'Fiber Cut Access (YDB)'),
+            (r'fiber.*access', 'Fiber Cut Access'),
+            (r'^grid', 'Grid Outage'),
+            (r'^vsat.*gest', 'Vsat congestion'),
+            (r'fuel.*age', 'DG, Fuel Shortage'),
+            (r'DWDM', 'FIBER CUT BB'),
+            (r'^MW.*CON', 'MW SERVICE CONGESTION'),
+            (r'^PTN', 'PTN HUNG'),
+            (r'^SFP', 'SFP MODULE'),
+            (r'^uplink.*SGG|^upln.*sgg', lambda x: f"hub site impact {re.search(r'(SGG\d{5})', x).group(1)}" if re.search(r'SGG\d{5}', x) else x),
+            (r'^port down.*SGG|^upln.*sgg', lambda x: f"hub site impact {re.search(r'(SGG\d{5})', x).group(1)}" if re.search(r'SGG\d{5}', x) else x),
+            (r'^uplink.*KCN|^upln.*kcn', lambda x: f"hub site impact {re.search(r'(KCN\d{5})', x).group(1)}" if re.search(r'KCN\d{5}', x) else x),
+            (r'^port down.*KCN|^upln.*kcn', lambda x: f"hub site impact {re.search(r'(KCN\d{5})', x).group(1)}" if re.search(r'KCN\d{5}', x) else x)
+        ]
+        
+        for pattern, replacement in patterns:
+            if re.search(pattern, val, re.IGNORECASE):
+                return replacement(val) if callable(replacement) else replacement
+        return val
+    
+    df['Std_RFO'] = df['Std_RFO'].apply(map_rfo)
+    return df
+
+def process_hub_site(df: pd.DataFrame) -> pd.DataFrame:
+    """Process hub site relationships and build chain of impacts."""
+    df = df.copy()
+    detector = RFODetector()
+    
+    def extract_chain(site_id, date, seen=None):
+        if seen is None:
+            seen = set()
+        matches = df[(df['Site_ID'] == site_id) & (df['Date'] == date)]
+        chain_parts = []
+
+        for _, row in matches.iterrows():
+            std_rfo = str(row['Std_RFO']).strip().lower()
+            if std_rfo.startswith(("hub site", "hub site impact")):
+                if std_rfo in seen:
+                    continue
+                seen.add(std_rfo)
+
+                hub_ref = row['Std_RFO'][9:17].strip()
+                chain_parts.append(hub_ref)
+
+                if std_rfo.startswith("hub site impact"):
+                    chain_parts.extend(extract_chain(hub_ref, date, seen))
+            else:
+                # Standardize the final RFO in the chain
+                standardized = detector.detect_rfo_expression(row['Std_RFO'])
+                chain_parts.append(standardized[1] if isinstance(standardized, tuple) else row['Std_RFO'])
+
+        return chain_parts
+
+    df['Hub_Site_Chain'] = df.apply(
+        lambda row: " → ".join(extract_chain(row['Site_ID'], row['Date']))
+        if str(row['Std_RFO']).lower().startswith(("hub site", "hub site impact"))
+        else detector.detect_rfo_expression(row['Std_RFO'])[1] if isinstance(detector.detect_rfo_expression(row['Std_RFO']), tuple)
+        else row['Std_RFO'],
+        axis=1
+    )
+    
+    return df
+
+def normalize_wo_file(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Complete WO file normalization pipeline:
+    1. Initial pattern-based RFO standardization
+    2. Hub site relationship processing
+    3. Final RFO standardization using comprehensive detector
+    """
+    # Step 1: Initial pattern matching
+    df = update_std_rfo(df)
+    
+    # Step 2: Process hub site relationships
+    df = process_hub_site(df)
+    
+    # Step 3: Final standardization of all RFOs
+    detector = RFODetector()
+    df['Final_RFO'] = df['Std_RFO'].apply(
+        lambda x: detector.detect_rfo_expression(x)[1] 
+        if isinstance(detector.detect_rfo_expression(x), tuple) 
+        else x
+    )
+    
+    return df
+

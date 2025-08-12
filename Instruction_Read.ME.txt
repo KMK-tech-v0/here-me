@@ -1,0 +1,49 @@
+# BI Dashboard
+
+## Objective
+
+Build a single‑page, fully interactive BI dashboard (web app) that reads data from SQL Server and Excel, normalizes/fuzzy‑matches RFO text, calculates KPIs and pivots, and provides drilldown modals and insight reports (MTTR, correlation, prolonging). Responsive and performant for analyst use.
+
+## Quick Start
+
+1.  **Install Dependencies:**
+    ```bash
+    pip install -r bi_dashboard/backend/requirements.txt
+    ```
+
+2.  **Configure Environment:**
+    Create a `.env` file in the `bi_dashboard/backend` directory and add the following variables:
+
+    ```
+    # Example for SQL Server
+    DATABASE_URL=mssql+pyodbc://user:password@server/database?driver=ODBC+Driver+17+for+SQL+Server
+
+    # Example for local Excel file
+    EXCEL_FILE_PATH=D:\path\to\your\excel\file.xlsx
+    ```
+
+    If you don't create a `.env` file, the application will use a local SQLite database (`dashboard.db`) and no Excel file.
+
+3.  **Run the Application:**
+    ```bash
+    python bi_dashboard/start_dashboard.py
+    ```
+
+4.  **Access the Dashboard:**
+    Open your browser and go to `http://localhost:8000`.
+
+## Configuration
+
+The application can be configured using environment variables.
+
+*   `DATABASE_URL`: The connection string for the database. If not set, it defaults to a local SQLite database (`dashboard.db`).
+*   `EXCEL_FILE_PATH`: The absolute path to the Excel file. If not set, the application will not load data from Excel.
+*   `ENVIRONMENT`: The application environment. Can be `development`, `production`, or `testing`. Defaults to `development`.
+
+## Data sources
+
+*   **SQL Server:** The application is designed to connect to a SQL Server database. The connection string should be provided in the `DATABASE_URL` environment variable.
+*   **Excel:** The application can also read data from a local Excel file. The path to the file should be provided in the `EXCEL_FILE_PATH` environment variable.
+
+... (rest of the original file)
+
